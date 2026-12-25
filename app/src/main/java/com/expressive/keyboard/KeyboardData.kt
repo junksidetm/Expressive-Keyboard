@@ -223,13 +223,19 @@ object KeyVariantsCatalog {
         // сам знак стоит в середине — это вариант по умолчанию (ровно посередине выбирается при удержании и сдвиге);
         // раньше его не было в списке, и лёгкий сдвиг пальца на «"» вводил «„» или ««»
         "\"" to listOf("«", "»", "\"", "„", "“"), "'" to listOf("‘", "’", "'", "`"),
-        "?" to listOf("¿", "?", "‽"), "!" to listOf("¡", "!", "‼")
+        "?" to listOf("¿", "?", "‽"), "!" to listOf("¡", "!", "‼"),
+        "؟" to listOf("?", "؟", "!"), "،" to listOf("؛", ":", "،", ",", "'", "\""),
+        "؛" to listOf(";", "؛", ":"), "٪" to listOf("%", "٪", "‰"),
+        "۱" to listOf("1", "۱"), "۲" to listOf("2", "۲"), "۳" to listOf("3", "۳"),
+        "۴" to listOf("4", "۴"), "۵" to listOf("5", "۵"), "۶" to listOf("6", "۶"),
+        "۷" to listOf("7", "۷"), "۸" to listOf("8", "۸"), "۹" to listOf("9", "۹"),
+        "۰" to listOf("0", "۰")
     )
 
     /** Валюты: на любой из них удержанием — остальные, сама она посередине. */
     private val CURRENCIES = listOf("$", "€", "£", "¥", "₽", "₴", "₸", "₹", "₺", "₩", "₿", "¢")
     private val currencyVariants: Map<String, List<String>> = buildMap {
-        val more = listOf("₪", "₼", "₾", "֏", "฿", "₫", "₱", "₮", "৳")
+        val more = listOf("₪", "₼", "₾", "֏", "฿", "₫", "₱", "₮", "৳", "﷼")
         for (c in CURRENCIES + more) {
             val others = (CURRENCIES - c).take(6).toMutableList()
             others.add(others.size / 2, c)
@@ -268,9 +274,11 @@ object KeyboardLayouts {
     private fun shift(w: Float) = KeyModel("⇧", KeyType.SHIFT, w)
     private fun back(w: Float) = KeyModel("⌫", KeyType.BACKSPACE, w)
     private val punctuation = listOf("!", ",", ".", "?", ":")
+    private val rtlArabicPunctuation = listOf("!", "،", ".", "؟", ":")
 
     /** Удержание «,» и «.» — как в Gboard: вариант по умолчанию стоит в середине. */
     private val COMMA_VARIANTS = listOf(";", ":", ",", "'", "\"")
+    private val RTL_COMMA_VARIANTS = listOf("؛", ":", "،", ",", "'", "\"")
     /** Амхарский и тигринья: свои знаки — ። (точка), ፣ (запятая), ፤ ፥ ፦ ፧ — удержанием «.» и «,». */
     private val ETH_PERIOD = listOf("?", "፧", "።", ".", "!", "፦")
     private val ETH_COMMA = listOf("፤", "፥", "፣", ",", ";", ":")
@@ -286,15 +294,61 @@ object KeyboardLayouts {
         }, r.heightWeight)
     }
     private val PERIOD_VARIANTS = listOf("?", "!", "…", ".", ",", ":", "-")
+    private val RTL_PERIOD_VARIANTS = listOf("؟", "!", "…", ".", "،", ":", "-")
+
+    /** Арабская/персидская графика (справа налево, но не иврит/идиш): ؟ ، ؛ ٪ вместо ? , ; %. */
+    internal fun isArabicScriptRtl(lang: KeyboardLanguage): Boolean =
+        lang.rtl && lang.id !in setOf("he", "yi")
+
+    /**
+     * Зеркалит парные скобки и угловые кавычки для RTL-клавиатуры:
+     * в тексте справа налево Unicode Bidi сам отражает «(» (U+0028) в открывающую «)»,
+     * поэтому на клавише показываем визуальный вид (справа открывающая «)», слева закрывающая «(»),
+     * а вводим правильный логический код (U+0028 для открытия, U+0029 для закрытия).
+     */
+    private fun adaptRtlRow(row: KeyRow, lang: KeyboardLanguage): KeyRow {
+        if (!lang.rtl) return row
+        val arabicScript = isArabicScriptRtl(lang)
+        val persianDigits = lang.id == "fa"
+        val digitMap = mapOf(
+            "1" to "۱", "2" to "۲", "3" to "۳", "4" to "۴", "5" to "۵",
+            "6" to "۶", "7" to "۷", "8" to "۸", "9" to "۹", "0" to "۰"
+        )
+        return KeyRow(row.keys.map { k ->
+            if (k.type != KeyType.CHARACTER) return@map k
+            val lbl = k.label
+            when {
+                persianDigits && lbl in digitMap -> {
+                    val d = digitMap.getValue(lbl)
+                    k.copy(label = d, output = d, customVariants = listOf(lbl, d))
+                }
+                arabicScript && lbl == "?" -> k.copy(label = "؟", output = "؟", customVariants = listOf("?", "؟", "!"))
+                arabicScript && lbl == ";" -> k.copy(label = "؛", output = "؛", customVariants = listOf(";", "؛", ":"))
+                arabicScript && lbl == "," -> k.copy(label = "،", output = "،", customVariants = RTL_COMMA_VARIANTS)
+                arabicScript && lbl == "%" -> k.copy(label = "٪", output = "٪", customVariants = listOf("%", "٪", "‰"))
+                // на RTL-клавиатуре левая клавиша закрывает (визуально «(», код «)»), правая открывает (визуально «)», код «(»)
+                lbl == "(" -> k.copy(label = "(", output = ")", customVariants = listOf(")", "("))
+                lbl == ")" -> k.copy(label = ")", output = "(", customVariants = listOf("(", ")"))
+                lbl == "[" -> k.copy(label = "[", output = "]", customVariants = listOf("]", "["))
+                lbl == "]" -> k.copy(label = "]", output = "[", customVariants = listOf("[", "]"))
+                lbl == "{" -> k.copy(label = "{", output = "}", customVariants = listOf("}", "{"))
+                lbl == "}" -> k.copy(label = "}", output = "{", customVariants = listOf("{", "}"))
+                lbl == "<" -> k.copy(label = "<", output = ">", customVariants = listOf(">", "<"))
+                lbl == ">" -> k.copy(label = ">", output = "<", customVariants = listOf("<", ">"))
+                else -> k
+            }
+        }, row.heightWeight)
+    }
 
     /** Своя клавиша у пробела на буквенной раскладке: «,» и «.» с вариантами как в Gboard, остальное — из каталога. */
-    private fun slotKey(symbol: String): KeyModel? {
+    private fun slotKey(symbol: String, arabicRtl: Boolean = false): KeyModel? {
         val s = symbol.trim().take(4)
         if (s.isEmpty()) return null
+        if (arabicRtl && s == ",") return KeyModel("،", weight = 1f, customVariants = RTL_COMMA_VARIANTS)
         return KeyModel(
             s, weight = 1f, customVariants = when (s) {
                 "," -> COMMA_VARIANTS
-                "." -> PERIOD_VARIANTS
+                "." -> if (arabicRtl) RTL_PERIOD_VARIANTS else PERIOD_VARIANTS
                 else -> null
             }
         )
@@ -308,12 +362,12 @@ object KeyboardLayouts {
      */
     private fun bottom(
         mode: String, space: String, letters: Boolean, globe: Boolean, emoji: Boolean, punct: Boolean,
-        languages: List<String>, leftSlot: String = "", rightSlot: String = ""
+        languages: List<String>, leftSlot: String = "", rightSlot: String = "", arabicRtl: Boolean = false
     ): KeyRow {
         // «,» и «.» — только на страницах символов (?123), на буквах — клавиши, выбранные в настройках
         val withPunct = punct && !letters
-        val left = if (letters) slotKey(leftSlot) else null
-        val right = if (letters) slotKey(rightSlot) else null
+        val left = if (letters) slotKey(leftSlot, arabicRtl) else null
+        val right = if (letters) slotKey(rightSlot, arabicRtl) else null
         // ряд — 11 долей, как ряд из 11 букв; пробел забирает всё, что осталось от остальных клавиш. Раньше каждая
         // добавленная клавиша («,» у пробела) отнимала ширину только у пробела, и он становился совсем узким
         val small = listOf(globe, emoji, withPunct, withPunct, left != null, right != null).count { it }
@@ -326,14 +380,14 @@ object KeyboardLayouts {
         val spaceWeight = max(4.4f, 11f - others)
         return KeyRow(
             buildList {
-                add(KeyModel(mode, KeyType.MODE_SYMBOLS, modeW, if (letters && !withPunct) punctuation else emptyList()))
+                add(KeyModel(mode, KeyType.MODE_SYMBOLS, modeW, if (letters && !withPunct) (if (arabicRtl) rtlArabicPunctuation else punctuation) else emptyList()))
                 if (globe) add(KeyModel("globe", KeyType.GLOBE, sideW, if (languages.size > 1) languages else emptyList()))
                 if (emoji) add(KeyModel("emoji", KeyType.STICKERS, sideW))
-                if (withPunct) add(KeyModel(",", weight = sideW, customVariants = COMMA_VARIANTS))
+                if (withPunct) add(KeyModel(if (arabicRtl) "،" else ",", weight = sideW, customVariants = if (arabicRtl) RTL_COMMA_VARIANTS else COMMA_VARIANTS))
                 left?.let { add(it.copy(weight = sideW)) }
                 add(KeyModel(space, KeyType.SPACE, spaceWeight))
                 right?.let { add(it.copy(weight = sideW)) }
-                if (withPunct) add(KeyModel(".", weight = sideW, customVariants = PERIOD_VARIANTS))
+                if (withPunct) add(KeyModel(".", weight = sideW, customVariants = if (arabicRtl) RTL_PERIOD_VARIANTS else PERIOD_VARIANTS))
                 add(KeyModel("enter", KeyType.ENTER, enterW))
             }
         )
@@ -386,6 +440,7 @@ object KeyboardLayouts {
             l == "mn" -> "₮"
             l == "lo" -> "₭"
             l == "km" -> "៛"
+            l == "fa" -> "﷼"
             region == "eg" -> "ج.م"
             l == "pl" || l == "cs" || l == "hu" || l == "ro" || l == "bg" || l == "sv" || l == "da" || l == "no" || l == "nb" -> "€"
             region == "bd" || l == "bn" && region == "bd" -> "৳"
@@ -462,15 +517,28 @@ object KeyboardLayouts {
                 saved.map { if (it == oldShift) Languages.PERSIAN_HALF_SPACE_LABEL else it }
             } else saved
         }
+        val arabicRtl = isArabicScriptRtl(lang)
+        val symModeLabel = if (arabicRtl) "؟۱۲۳" else "?123"
+        val letterModeLabel = if (arabicRtl) "ابج" else "ABC"
         return when (page) {
-            1 -> UserLayouts.apply(custom ?: symbols1For(lang), order, bottom("ABC", lang.spaceLabel, false, globe, emoji, punct, languages))
-            2 -> UserLayouts.apply(custom ?: symbols2, order, bottom("ABC", lang.spaceLabel, false, globe, emoji, punct, languages))
+            1 -> {
+                val sym = custom ?: symbols1For(lang).map { adaptRtlRow(it, lang) }
+                UserLayouts.apply(sym, order, bottom(letterModeLabel, lang.spaceLabel, false, globe, emoji, punct, languages, arabicRtl = arabicRtl))
+            }
+            2 -> {
+                val sym = custom ?: symbols2.map { adaptRtlRow(it, lang) }
+                UserLayouts.apply(sym, order, bottom(letterModeLabel, lang.spaceLabel, false, globe, emoji, punct, languages, arabicRtl = arabicRtl))
+            }
             else -> {
                 val base = UserLayouts.apply(
                     custom ?: lettersFor(lang), order,
-                    bottom("?123", lang.spaceLabel, true, globe, emoji, punct, languages, leftSlot, rightSlot)
+                    bottom(symModeLabel, lang.spaceLabel, true, globe, emoji, punct, languages, leftSlot, rightSlot, arabicRtl = arabicRtl)
                 )
-                val rows = if (withNumbers) UserLayouts.apply(listOf(numberRow), user[UserLayouts.NUMBERS]) + base else base
+                val numRows = if (withNumbers) {
+                    val nr = if (lang.id == "fa") adaptRtlRow(numberRow, lang) else numberRow
+                    UserLayouts.apply(listOf(nr), user[UserLayouts.NUMBERS])
+                } else emptyList()
+                val rows = numRows + base
                 if (lang.composer == Composer.ETHIOPIC) withEthiopicPunct(rows) else rows
             }
         }
@@ -496,11 +564,12 @@ object KeyboardLayouts {
                 } else out += k
             }
         } else {
-            // промежуток — там, где ряд делится пополам по ширине
+            // промежуток — там, где ряд делится пополам по ширине; центральная клавиша нечётного ряда
+            // (например, G в A S D F G | H J K L) остаётся в левой половине, как в Gboard/SwiftKey
             var acc = 0f
-            var at = keys.size / 2
+            var at = (keys.size + 1) / 2
             for ((i, k) in keys.withIndex()) {
-                if (acc + k.weight / 2f >= total / 2f) {
+                if (acc + k.weight / 2f > total / 2f + 1e-4f) {
                     at = i
                     break
                 }
@@ -626,6 +695,56 @@ object EmojiRecents {
 
 @Immutable
 data class TenorGifResult(val id: String, val title: String, val previewUrl: String, val fullGifUrl: String, val category: String)
+
+/**
+ * Недавно отправленные GIF (до 20 штук, хранятся в KeyboardPrefs).
+ * В режиме инкогнито не записываются.
+ */
+object GifRecents {
+    private const val PREF_KEY = "recent_gifs_v1"
+    private const val MAX_ITEMS = 20
+
+    var version by mutableIntStateOf(0)
+        private set
+
+    fun list(context: Context): List<TenorGifResult> {
+        val raw = KeyboardPrefs.prefs(context).getString(PREF_KEY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList<TenorGifResult>(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val full = o.optString("full")
+                    val prev = o.optString("prev").ifBlank { full }
+                    if (id.isNotBlank() && full.isNotBlank()) {
+                        add(TenorGifResult(id, o.optString("title"), prev, full, o.optString("cat")))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun record(context: Context, gif: TenorGifResult) {
+        if (gif.id.isBlank() || gif.fullGifUrl.isBlank()) return
+        val next = buildList(MAX_ITEMS) {
+            add(gif)
+            list(context).forEach { if (it.id != gif.id && size < MAX_ITEMS) add(it) }
+        }
+        val arr = JSONArray()
+        next.forEach { g ->
+            arr.put(JSONObject().apply {
+                put("id", g.id)
+                put("title", g.title)
+                put("prev", g.previewUrl)
+                put("full", g.fullGifUrl)
+                put("cat", g.category)
+            })
+        }
+        KeyboardPrefs.edit(context) { putString(PREF_KEY, arr.toString()) }
+        version++
+    }
+}
 
 object GifImageLoader {
     @Volatile private var loader: ImageLoader? = null
@@ -800,17 +919,18 @@ object GifCatalog {
 
 object Translator {
     /**
-     * Перевод через несколько бесплатных адресов по очереди: основной адрес Google у части операторов
-     * и в части стран недоступен или отвечает ошибкой на частые запросы — тогда пробуем следующий.
+     * Перевод без ИИ-токенов ($0): сначала через наш быстрый edge-шлюз Expressive Cloud
+     * (каскад Google 243 языка → Microsoft Edge Neural MT → clients5 → MyMemory + кэш,
+     * стабильно работает в РФ и без VPN), затем прямой фолбэк с телефона.
      */
     suspend fun translate(text: String, from: String, target: String, hints: List<String> = emptyList()): Result<String> = withContext(Dispatchers.IO) {
         val clean = text.trim()
         if (clean.isEmpty()) return@withContext Result.success("")
         // "en-GB" и другие разновидности английского: сервис переводит на английский, а написание правим сами
         val to = serviceCode(target)
-        val src = if (from == "auto") guessSource(clean, to, hints) else from
+        val src = if (from == "auto") guessSource(clean, to, hints) else serviceCode(from)
         var last: Throwable? = null
-        for ((attempt, limit) in listOf(::viaGtx to 4500, ::viaDictExt to 1500, ::viaMyMemory to 450)) {
+        for ((attempt, limit) in listOf(::viaExpressiveEdge to 4500, ::viaGtx to 4500, ::viaDictExt to 1500, ::viaMyMemory to 450)) {
             // длинное сообщение режем по абзацам и предложениям: у запасных адресов лимит в сотни символов
             val r = runCatching {
                 splitText(clean, limit).joinToString("") { piece ->
@@ -847,11 +967,15 @@ object Translator {
     }
 
     /** Код языка перевода из панели → код для сервиса перевода. */
-    fun serviceCode(target: String): String = when {
-        target.startsWith("en-") -> "en"
-        target == "zh" -> "zh-CN"
-        target == "zh-tw" -> "zh-TW"
-        else -> target
+    fun serviceCode(target: String): String {
+        val c = target.trim().lowercase()
+        return when {
+            c.startsWith("en-") -> "en"
+            c == "bn-bd" || c == "bn-phonetic" -> "bn"
+            c == "zh" || c == "zh-cn" -> "zh-CN"
+            c == "zh-tw" -> "zh-TW"
+            else -> target
+        }
     }
 
     private val CYRILLIC_LANGS = setOf("ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "tg", "tt", "ba", "mn")
@@ -885,6 +1009,27 @@ object Translator {
         inputStream.readLimited()
     } finally {
         disconnect()
+    }
+
+    /** Бесплатный edge-шлюз (Google 243 языка + Microsoft Edge Neural MT + кэш, работает без VPN и не тратит ИИ-токены). */
+    private fun viaExpressiveEdge(text: String, from: String, to: String): String {
+        val base = ExpressiveCloud.DEFAULT_WORKER_URL.trimEnd('/')
+        val url = "$base/v1/translate"
+        val conn = open(url)
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        ExpressiveCloud.applyCloudAuthHeaders(conn, "POST", url, "")
+        val payload = JSONObject()
+            .put("text", text)
+            .put("from", from)
+            .put("to", to)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        conn.outputStream.use { it.write(payload) }
+        val o = JSONObject(conn.body())
+        if (!o.optBoolean("ok", false)) return ""
+        return o.optString("text", "")
     }
 
     /** Основной адрес; текст — в теле запроса, чтобы длинные фразы не упирались в длину адреса. */

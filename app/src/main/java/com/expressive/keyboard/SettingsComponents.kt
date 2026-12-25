@@ -61,6 +61,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -73,8 +74,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -243,6 +247,29 @@ internal fun StepRow(n: Int, title: String, done: Boolean, action: String, isNex
     }
 }
 
+private fun contrastRatio(fg: Color, bg: Color): Float {
+    val opaqueBg = bg.copy(alpha = 1f)
+    val composedFg = if (fg.alpha < 1f) fg.compositeOver(opaqueBg) else fg
+    val l1 = max(composedFg.luminance(), opaqueBg.luminance())
+    val l2 = min(composedFg.luminance(), opaqueBg.luminance())
+    return (l1 + 0.05f) / (l2 + 0.05f)
+}
+
+private fun ensureReadableOn(preferred: Color, bg: Color, minRatio: Float = 4.5f): Color {
+    if (contrastRatio(preferred, bg) >= minRatio) return preferred
+    val darkText = Color(0xFF111111)
+    val lightText = Color.White
+    return if (contrastRatio(darkText, bg) >= contrastRatio(lightText, bg)) darkText else lightText
+}
+
+private fun ensurePlaceholderOn(baseFg: Color, bg: Color): Color {
+    val soft = baseFg.copy(alpha = 0.78f)
+    if (contrastRatio(soft, bg) >= 4.5f) return soft
+    val strong = baseFg.copy(alpha = 0.90f)
+    if (contrastRatio(strong, bg) >= 4.5f) return strong
+    return baseFg
+}
+
 /** Поле-«таблетка» M3 Expressive: залитое, без рамки; при фокусе меняет оттенок и подсвечивает иконку. */
 @Composable
 internal fun PillField(
@@ -259,11 +286,21 @@ internal fun PillField(
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val rest = if (tonal) cs.secondaryContainer else cs.surfaceContainerHighest
-    val bg by animateColorAsState(if (focused) cs.primaryContainer else rest, label = "pillBg")
-    val tint by animateColorAsState(
-        if (focused) cs.onPrimaryContainer else if (tonal) cs.onSecondaryContainer else cs.onSurfaceVariant, label = "pillTint"
-    )
+    val restBg = if (tonal) cs.secondaryContainer else cs.surfaceContainerHighest
+    val targetBg = if (focused) cs.primaryContainer else restBg
+    val preferredFg = when {
+        focused -> cs.onPrimaryContainer
+        tonal -> cs.onSecondaryContainer
+        else -> cs.onSurface
+    }
+    val safeFg = remember(preferredFg, targetBg) { ensureReadableOn(preferredFg, targetBg) }
+    val safePlaceholder = remember(safeFg, targetBg) { ensurePlaceholderOn(safeFg, targetBg) }
+    val safeCursor = remember(cs.primary, targetBg, safeFg) {
+        if (contrastRatio(cs.primary, targetBg) >= 3.2f) cs.primary else safeFg
+    }
+    val bg by animateColorAsState(targetBg, label = "pillBg")
+    val contentColor by animateColorAsState(safeFg, label = "pillContent")
+    val placeholderColor by animateColorAsState(safePlaceholder, label = "pillPlaceholder")
     TextField(
         value = value,
         onValueChange = onValueChange,
@@ -276,37 +313,123 @@ internal fun PillField(
         shape = RoundedCornerShape(28.dp),
         singleLine = singleLine,
         interactionSource = interaction,
-        placeholder = { Text(tr(placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(icon, null, tint = tint, modifier = Modifier.padding(start = 6.dp)) },
+        placeholder = { Text(tr(placeholder), color = placeholderColor, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(icon, null, tint = contentColor, modifier = Modifier.padding(start = 6.dp)) },
         trailingIcon = {
             AnimatedVisibility(value.isNotEmpty(), enter = scaleIn(spring(dampingRatio = 0.5f, stiffness = 600f)) + fadeIn(), exit = scaleOut() + fadeOut()) {
-                IconButton(onClick = { onValueChange("") }) { Icon(Icons.Rounded.Close, tr("Очистить")) }
+                IconButton(onClick = { onValueChange("") }) { Icon(Icons.Rounded.Close, tr("Очистить"), tint = contentColor) }
             }
         },
         keyboardOptions = keyboardOptions,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = bg, unfocusedContainerColor = bg,
-            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+            focusedContainerColor = bg,
+            unfocusedContainerColor = bg,
+            focusedTextColor = contentColor,
+            unfocusedTextColor = contentColor,
+            focusedPlaceholderColor = placeholderColor,
+            unfocusedPlaceholderColor = placeholderColor,
+            focusedLeadingIconColor = contentColor,
+            unfocusedLeadingIconColor = contentColor,
+            focusedTrailingIconColor = contentColor,
+            unfocusedTrailingIconColor = contentColor,
+            cursorColor = safeCursor,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent
         )
     )
 }
 
+/** Запрос «прокрутить к опции и подсветить её» после перехода из поиска. */
+internal data class SearchFocusTarget(
+    val page: SettingsPage,
+    val key: String,
+    val nonce: Int
+)
+
+/** Связывает найденный пункт с контейнером прокрутки страницы настроек. */
+internal class SearchFocusHost(
+    val target: SearchFocusTarget?,
+    val scrollState: ScrollState,
+    val viewportTopRootY: () -> Float,
+    val viewportHeight: () -> Float,
+    val topOverlayPx: () -> Float,
+    val onDone: (Int) -> Unit
+) {
+    private var claimedNonce = -1
+
+    fun tryClaim(nonce: Int): Boolean {
+        if (claimedNonce == nonce) return false
+        claimedNonce = nonce
+        return true
+    }
+
+    suspend fun scrollTo(coords: LayoutCoordinates?) {
+        if (coords == null || !coords.isAttached) return
+        val itemRootY = coords.positionInRoot().y
+        val itemH = coords.size.height.toFloat()
+        val vpTop = viewportTopRootY()
+        val vpH = viewportHeight()
+        val overlay = topOverlayPx()
+        val visibleH = (vpH - overlay).coerceAtLeast(1f)
+        val desiredY = overlay + ((visibleH - itemH) * 0.26f).coerceAtLeast(18f)
+        val delta = (itemRootY - vpTop) - desiredY
+        val dest = (scrollState.value + delta).roundToInt().coerceIn(0, scrollState.maxValue)
+        if (abs(dest - scrollState.value) > 4) {
+            scrollState.animateScrollTo(dest, spring(dampingRatio = 0.86f, stiffness = 320f))
+        }
+    }
+}
+
+internal val LocalSearchFocus = compositionLocalOf<SearchFocusHost?> { null }
+
 /** Группа в стиле Android 16: общие крупные скругления снаружи, мелкие между пунктами. */
 @Composable
 internal fun SettingsSection(title: String?, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val host = LocalSearchFocus.current
+    val target = host?.target
+    val matched = target != null && title != null && SettingsSearch.matchesTarget(target.key, title)
+    var sectionCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(matched, target?.nonce) {
+        if (!matched) return@LaunchedEffect
+        val t = target ?: return@LaunchedEffect
+        // Даём конкретному пункту (GroupItem) приоритет: он срабатывает на 130 мс
+        delay(195L)
+        if (sectionCoords == null) repeat(4) { withFrameNanos { } }
+        if (!host.tryClaim(t.nonce)) return@LaunchedEffect
+        host.scrollTo(sectionCoords)
+        pulse.snapTo(0f)
+        pulse.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+        delay(500L)
+        pulse.animateTo(0.32f, tween(240, easing = FastOutSlowInEasing))
+        pulse.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+        delay(550L)
+        pulse.animateTo(0f, tween(480, easing = FastOutSlowInEasing))
+        host.onDone(t.nonce)
+    }
+    val glow = pulse.value
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = if (matched) Modifier.onGloballyPositioned { sectionCoords = it } else Modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         if (title != null) {
             Text(
                 tr(title),
                 modifier = Modifier.padding(start = 16.dp),
                 style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.15.sp),
                 fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.primary
+                color = cs.primary
             )
         }
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)),
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .then(
+                    if (glow > 0.01f) Modifier.border(2.dp, cs.primary.copy(alpha = glow * 0.9f), RoundedCornerShape(24.dp))
+                    else Modifier
+                ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content
         )
@@ -319,19 +442,79 @@ internal fun Modifier.roundedLayer(radius: () -> androidx.compose.ui.unit.Dp): M
     clip = true
 }
 
-/** Пункт группы: при нажатии углы «набухают» — морфинг формы M3 Expressive. */
+/** Пункт группы: при нажатии углы «набухают» — морфинг формы M3 Expressive; при переходе из поиска подсвечивается. */
 @Composable
-internal fun GroupItem(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+internal fun GroupItem(
+    onClick: (() -> Unit)? = null,
+    searchKey: String? = null,
+    toggleValue: Boolean? = null,
+    onToggle: ((Boolean) -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // внутренние углы 4 dp — спецификация списков M3; при нажатии углы «набухают»
-    val corner = animateDpAsState(if (pressed) 22.dp else 4.dp, spring(dampingRatio = 0.6f, stiffness = 700f), label = "itemCorner")
+    val host = LocalSearchFocus.current
+    val target = host?.target
+    val matched = target != null && searchKey != null && SettingsSearch.matchesTarget(target.key, searchKey)
+    var itemCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(matched, target?.nonce) {
+        if (!matched) return@LaunchedEffect
+        val t = target ?: return@LaunchedEffect
+        delay(130L)
+        if (itemCoords == null) repeat(4) { withFrameNanos { } }
+        if (!host.tryClaim(t.nonce)) return@LaunchedEffect
+        host.scrollTo(itemCoords)
+        pulse.snapTo(0f)
+        pulse.animateTo(1f, tween(250, easing = FastOutSlowInEasing))
+        delay(520L)
+        pulse.animateTo(0.35f, tween(250, easing = FastOutSlowInEasing))
+        pulse.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+        delay(620L)
+        pulse.animateTo(0f, tween(500, easing = FastOutSlowInEasing))
+        host.onDone(t.nonce)
+    }
+    val glow = pulse.value
+    val cs = MaterialTheme.colorScheme
+    // внутренние углы 4 dp — спецификация списков M3; при нажатии и подсветке углы «набухают»
+    val targetCorner = when {
+        pressed -> 22.dp
+        glow > 0.01f -> 4.dp + 14.dp * glow
+        else -> 4.dp
+    }
+    val corner = animateDpAsState(targetCorner, spring(dampingRatio = 0.6f, stiffness = 700f), label = "itemCorner")
+    val bg = if (glow > 0.01f) lerp(cs.surfaceBright, cs.primaryContainer, glow * 0.9f) else cs.surfaceBright
     // угол читается только в слое: пока он «набухает», пункт не перекомпоновывается заново на каждом кадре
     Box(
-        Modifier.fillMaxWidth().roundedLayer { corner.value }.background(MaterialTheme.colorScheme.surfaceBright)
+        Modifier.fillMaxWidth()
+            .then(if (matched) Modifier.onGloballyPositioned { itemCoords = it } else Modifier)
             .then(
-                if (onClick != null) Modifier.clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+                if (glow > 0.01f) Modifier.graphicsLayer {
+                    val s = 1f + 0.014f * glow
+                    scaleX = s
+                    scaleY = s
+                } else Modifier
+            )
+            .roundedLayer { corner.value }
+            .background(bg)
+            .then(
+                if (glow > 0.01f) Modifier.border(2.dp, cs.primary.copy(alpha = glow * 0.95f), RoundedCornerShape(corner.value))
                 else Modifier
+            )
+            .then(
+                when {
+                    toggleValue != null && onToggle != null -> Modifier.toggleable(
+                        value = toggleValue,
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                        role = Role.Switch,
+                        onValueChange = onToggle
+                    )
+                    onClick != null -> Modifier.clickable(
+                        interactionSource = interaction, indication = LocalIndication.current, onClick = onClick
+                    )
+                    else -> Modifier
+                }
             )
     ) { content() }
 }
@@ -358,7 +541,7 @@ internal fun ItemTitle(icon: ImageVector, title: String, subtitle: String?) {
 
 @Composable
 internal fun ToggleItem(icon: ImageVector, title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    GroupItem(onClick = { onChange(!checked) }) {
+    GroupItem(searchKey = title, toggleValue = checked, onToggle = onChange) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -367,7 +550,8 @@ internal fun ToggleItem(icon: ImageVector, title: String, subtitle: String?, che
             Box(Modifier.weight(1f)) { ItemTitle(icon, title, subtitle) }
             Switch(
                 checked = checked,
-                onCheckedChange = onChange,
+                onCheckedChange = null,
+                modifier = Modifier.minimumInteractiveComponentSize(),
                 thumbContent = if (checked) {
                     { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
                 } else null
@@ -384,7 +568,7 @@ internal fun ActionItem(
     onClick: () -> Unit,
     trailing: (@Composable () -> Unit)? = null
 ) {
-    GroupItem(onClick = onClick) {
+    GroupItem(onClick = onClick, searchKey = title) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -411,16 +595,22 @@ internal fun SliderItem(
 ) {
     var local by remember(value) { mutableFloatStateOf(value) }
     var lastPreview by remember { mutableLongStateOf(0L) }
-    GroupItem {
+    val sliderName = tr(title)
+    val displayValue = format(local)
+    GroupItem(searchKey = title) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(
+                modifier = Modifier.clearAndSetSemantics { },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 IconBadge(icon)
-                Text(tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(sliderName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Box(
                     Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        format(local),
+                        displayValue,
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -441,7 +631,10 @@ internal fun SliderItem(
                 onValueChangeFinished = { onCommit(local) },
                 valueRange = range,
                 steps = steps,
-                modifier = Modifier.padding(start = 56.dp)
+                modifier = Modifier.padding(start = 56.dp).semantics {
+                    contentDescription = sliderName
+                    stateDescription = displayValue
+                }
             )
         }
     }
@@ -472,7 +665,7 @@ internal fun ButtonGroup(options: List<Pair<String, String>>, selected: String, 
 
 @Composable
 internal fun ChoiceItem(icon: ImageVector, title: String, subtitle: String?, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    GroupItem {
+    GroupItem(searchKey = title) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ItemTitle(icon, title, subtitle)
             // много вариантов в одну строку не помещаются — по два в ряд
@@ -616,14 +809,14 @@ internal fun StylePreview(settings: KeyboardSettings, spec: WavySpec) {
     }
 }
 
-/** Плитка категории на главном экране: иконка в фигуре Expressive своего цвета. */
+/** Плитка категории на главном экране: иконка в фигуре Expressive в едином цвете иконок настроек (как в «Возможности»). */
 @Composable
 internal fun CategoryTile(page: SettingsPage, index: Int, selected: Boolean, expressive: Boolean, subtitle: String = page.subtitle, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val (bg, fg) = when (index % 3) {
-        0 -> cs.primaryContainer to cs.onPrimaryContainer
-        1 -> cs.secondaryContainer to cs.onSecondaryContainer
-        else -> cs.tertiaryContainer to cs.onTertiaryContainer
+    val (bg, fg) = if (selected) {
+        cs.primary to cs.onPrimary
+    } else {
+        cs.secondaryContainer to cs.onSecondaryContainer
     }
     val spec = remember(page, expressive) { if (expressive) WavySpec.of(page.shape) else WavySpec.Circle }
     val interaction = remember { MutableInteractionSource() }
@@ -655,7 +848,7 @@ internal fun CategoryTile(page: SettingsPage, index: Int, selected: Boolean, exp
 internal val SWATCHES = listOf(
     0xFF6750A4, 0xFF8E4EC6, 0xFFB5338A, 0xFFD32F5B, 0xFFE5484D, 0xFFF76B15,
     0xFFFFA000, 0xFFE2B714, 0xFF8BC34A, 0xFF30A46C, 0xFF12A594, 0xFF00A2C7,
-    0xFF0090FF, 0xFF3E63DD, 0xFF5B5BD6, 0xFF795548, 0xFF607D8B, 0xFF1C1B1F
+    0xFF0090FF, 0xFF3E63DD, 0xFF5B5BD6, 0xFF795548, 0xFF607D8B, 0xFF000000
 ).map { it.toInt() }
 
 /** Цвет в виде «печеньки» с галочкой, если выбран. */
@@ -665,11 +858,15 @@ internal fun ColorDot(color: Color, selected: Boolean, size: Dp = 44.dp, onClick
     val spec = remember(full) { if (full) WavySpec(ShapeProfile.SINE, 9, 0.07f) else WavySpec.Circle }
     val scale by animateFloatAsState(if (selected) 1f else 0.86f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "dotScale")
     val rot by animateFloatAsState(if (selected) 40f else 0f, spring(dampingRatio = 0.6f, stiffness = 200f), label = "dotRot")
+    val ringBorder = if (color == Color.Black) Color.White.copy(alpha = if (selected) 0.48f else 0.24f) else Color.Transparent
     Box(
         Modifier.size(size).graphicsLayer {
             scaleX = scale
             scaleY = scale
         }.wavyBackground(if (selected) spec else WavySpec.Circle, color) { rot }
+            .let { mod ->
+                if (ringBorder.alpha > 0f && !selected) mod.border(1.5.dp, ringBorder, CircleShape) else mod
+            }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -806,7 +1003,7 @@ internal fun ColorPickerDialog(
 @Composable
 internal fun ColorRow(title: String, value: Int, auto: Color, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    GroupItem(onClick = onClick) {
+    GroupItem(onClick = onClick, searchKey = title) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

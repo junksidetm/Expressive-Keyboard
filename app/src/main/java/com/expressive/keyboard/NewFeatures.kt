@@ -25,34 +25,34 @@ internal fun WhatsNewPage(onNavigate: (SettingsPage) -> Unit) {
     InfoCard(Icons.Rounded.NewReleases, tr("В версии {0}", BuildConfig.VERSION_NAME.substringBefore('-')))
     SettingsSection("В этом обновлении") {
         ActionItem(
-            Icons.Rounded.Palette,
-            "Обновлённый Material 3 Expressive",
-            "Плавное затухание панелей, новая нижняя навигация (можно вернуть классический список), плавающее поле проверки и 2-колоночная галерея тем.",
-            onClick = { onNavigate(SettingsPage.THEMES) }
+            Icons.Rounded.AutoAwesome,
+            "Живой Кумо и мгновенная правка текста",
+            "Интерактивный маскот Кумо с меню по удержанию (выбор Pro-модели и Whisper), кнопка «Кумо: Исправить текст» в панели функций, на верхней кнопке и на удержании пробела и языка.",
+            onClick = { onNavigate(SettingsPage.KEYS) }
         )
         ActionItem(
-            Icons.Rounded.TextFields,
-            "Отдельные разделы «Шрифт» и «Форма кнопок»",
-            "Шрифт и форма кнопок вынесены в «Внешний вид», «Плагины и моды» — рядом с «Новое», а «Энергосбережение» — в «Клавиатура».",
-            onClick = { onNavigate(SettingsPage.FONT) }
-        )
-        ActionItem(
-            Icons.Rounded.Spellcheck,
-            "Улучшенный Т9 и языковая модель",
-            "Персональное обучение триграммам, точнее подсказки для русского и английского и исправление слитных написаний.",
+            Icons.Rounded.GraphicEq,
+            "Облачный Whisper и умная очистка речи",
+            "Точная диктовка Whisper с автостопом по тишине и живой пиксельной волной прямо в верхней строке — убирает оговорки и расставляет знаки препинания.",
             onClick = { onNavigate(SettingsPage.TYPING) }
         )
         ActionItem(
-            Icons.Rounded.ContentPaste,
-            "Буфер обмена",
-            "Фильтр закреплённых в панели, скрытие скопированного при начале печати и надёжное удаление записей.",
-            onClick = { onNavigate(SettingsPage.CLIPBOARD) }
+            Icons.Rounded.Favorite,
+            "Раздел «Поддержать» и облачный бэкап",
+            "Вход через Telegram, несгораемый Pro-баланс с выбором моделей (DeepSeek, Qwen, Gemma, GPT-OSS), облачное сохранение настроек и закрытый канал.",
+            onClick = { onNavigate(SettingsPage.SUPPORTER) }
         )
         ActionItem(
-            Icons.Rounded.Swipe,
-            "Курсор по пробелу и быстрый ⌫",
-            "Исправлена скорость курсора по пробелу, добавлено ускоренное удаление по словам при долгом удержании ⌫.",
-            onClick = { onNavigate(SettingsPage.GESTURES) }
+            Icons.Rounded.RoundedCorner,
+            "Скругление отдельных клавиш, монохром и шрифт приложения",
+            "Отдельное скругление для пробела, Backspace, Shift и Enter, минимум скругления от 0 dp, чистая чёрно-белая палитра (#000000) и настройка «Менять шрифт в приложении».",
+            onClick = { onNavigate(SettingsPage.SIZE) }
+        )
+        ActionItem(
+            Icons.Rounded.Bolt,
+            "Живой свайп, возврат с ?123 и ускорение",
+            "Живой предпросмотр одного слова при свайпе, автовозврат к буквам с ?123 по пробелу и отправке после ввода символа, снижение расхода ОЗУ и плавная работа в Telegram и Chrome.",
+            onClick = { onNavigate(SettingsPage.TYPING) }
         )
     }
 }

@@ -190,8 +190,8 @@ fun buildKeyPalette(cs: ColorScheme, s: KeyboardSettings): KeyPalette {
         background = bg,
         letter = letter.copy(alpha = letter.alpha * a), onLetter = onLetter,
         func = func.copy(alpha = func.alpha * a), onFunc = onFunc,
-        accent = accent, onAccent = onAccent,
-        accentSoft = accentSoft.copy(alpha = accentSoft.alpha * (0.5f + a / 2f)), onAccentSoft = onAccentSoft,
+        accent = accent.copy(alpha = accent.alpha * a), onAccent = onAccent,
+        accentSoft = accentSoft.copy(alpha = accentSoft.alpha * a), onAccentSoft = onAccentSoft,
         panel = panel.copy(alpha = panel.alpha * (0.4f + a * 0.6f)),
         outline = if (s.colorBackground != 0 || s.colorKeyText != 0) onLetter.copy(alpha = 0.16f) else cs.outlineVariant,
         muted = if (s.colorKeyText != 0 || s.colorKey != 0) onLetter.copy(alpha = 0.66f) else cs.onSurfaceVariant
@@ -341,6 +341,18 @@ internal fun KeyStyle.withoutPlate(): KeyStyle = copy(
 )
 
 /** Доля скругления от меньшей стороны: в покое → при нажатии (морфинг формы). */
+/** Своё скругление клавиши из «Размер и положение» (dp) или null — как у остальных клавиш. */
+internal fun KeyboardSettings.keyCornerOverrideDp(type: KeyType): Float? {
+    val v = when (type) {
+        KeyType.SPACE -> cornerSpaceDp
+        KeyType.BACKSPACE -> cornerBackspaceDp
+        KeyType.SHIFT -> cornerShiftDp
+        KeyType.ENTER -> cornerEnterDp
+        else -> -1f
+    }
+    return v.takeIf { it >= 0f }
+}
+
 internal fun shapeFractions(type: KeyType): Pair<Float, Float> = when (type) {
     KeyType.CHARACTER, KeyType.SHIFT -> 0.38f to 0.5f
     KeyType.BACKSPACE -> 0.5f to 0.28f
